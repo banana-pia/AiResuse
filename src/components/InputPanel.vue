@@ -14,30 +14,51 @@
       <el-tabs v-model="activeTab" stretch>
 
         <!-- ✍️ 文本 -->
-        <el-tab-pane label="粘贴内容" name="text">
-          <el-input v-model="textInput" type="textarea" :rows="12" placeholder="粘贴你的简历，或者岗位JD..." />
+        <!-- <el-tab-pane label="我的简历" name="text">
+          <el-input v-model="textInput" type="textarea" :rows="12" placeholder="粘贴简历 / 上传 PDF / Word" />
+        </el-tab-pane> -->
+        <el-tab-pane label="我的简历" name="text">
+          <!-- 文本输入 -->
+          <el-input v-model="textInput" type="textarea" :rows="8" placeholder="粘贴你的简历内容" />
+
+          <!-- 上传文件 -->
+          <el-upload class="upload" drag action="#" :auto-upload="false" :on-change="handleResumeUpload"
+            :show-file-list="true" :limit="1">
+            <div class="upload-box">
+              <div class="icon">📄</div>
+              <div>上传 PDF / Word 简历</div>
+            </div>
+          </el-upload>
         </el-tab-pane>
 
         <!-- 📄 岗位 -->
-        <el-tab-pane label="岗位JD" name="jd">
+        <el-tab-pane label="岗位内容" name="jd">
           <el-input v-model="jdInput" type="textarea" :rows="8" placeholder="粘贴招聘岗位描述，AI为你生成匹配简历" />
+          <!-- 上传文件 -->
+          <el-upload class="upload" drag action="#" :auto-upload="false" :on-change="handleJDResumeUpload"
+            :show-file-list="true" :limit="1">
+            <div class="upload-box">
+              <div class="icon">📄</div>
+              <div>上传 岗位截图 / 文档</div>
+            </div>
+          </el-upload>
         </el-tab-pane>
 
         <!-- 🖼️ 上传 -->
-        <el-tab-pane label="上传截图" name="image">
+        <!-- <el-tab-pane label="上传JD截图" name="image">
           <el-upload drag action="#" :auto-upload="false" :on-change="handleImage" class="upload">
             <div class="upload-box">
               <div class="icon">📄</div>
               <div>拖拽截图到这里，或点击上传</div>
             </div>
           </el-upload>
-        </el-tab-pane>
+        </el-tab-pane> -->
 
       </el-tabs>
 
       <!-- 🚀 按钮 -->
       <el-button type="primary" class="submit-btn" :loading="loading" @click="handleSubmit">
-        🚀 一键生成简历 
+        🚀 一键生成简历
       </el-button>
 
     </el-card>
@@ -48,6 +69,7 @@
 <script setup>
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { optimizeResume } from '@/api/modules/ai.js'
 
 const router = useRouter()
 
@@ -56,6 +78,8 @@ const textInput = ref('')
 const jdInput = ref('')
 const imageFile = ref(null)
 const loading = ref(false)
+const jdFile = ref()
+const resumeFile = ref()
 
 // 👉 模拟AI（后续直接替换接口）
 function mockAI({ type, content }) {
@@ -78,36 +102,92 @@ const handleImage = (file) => {
   imageFile.value = file.raw
 }
 
-const handleSubmit = () => {
+//简历上传
+const handleResumeUpload = (file) => {
+   const raw = file.raw
+
+  const isPDF = raw.type.includes('pdf')
+  const isWord =
+    raw.type.includes('word') ||
+    raw.type.includes('officedocument')
+
+  if (!isPDF && !isWord) {
+    ElMessage.error('只能上传 PDF 或 Word 简历')
+    return
+  }
+   resumeFile.value = raw
+}
+//岗位上传
+const handleJDResumeUpload = (file) => {
+  jdFile.value = file.raw
+
+}
+// 🚀 提交
+const handleSubmit = async () => {
+  const hasResumeText = !!textInput.value.trim()
+  const hasJDText = !!jdInput.value.trim()
+  const hasResumeFile = !!resumeFile.value
+  const hasJDFile = !!jdFile.value
+
+  if (!hasResumeText && !hasJDText && !hasResumeFile && !hasJDFile) {
+    ElMessage.warning('请至少输入一项内容')
+    return
+  }
+
   loading.value = true
 
-  setTimeout(() => {
-    let type = activeTab.value
-    let content =
-      type === 'text'
-        ? textInput.value
-        : type === 'jd'
-        ? jdInput.value
-        : imageFile.value
+  const formData = new FormData()
 
-    const result = mockAI({ type, content })
+  formData.append('textInput', textInput.value)
+  formData.append('jdInput', jdInput.value)
 
-    router.push({
-      path: '/result',
-      state: {
-        result,
-        type,
-        origin: content
+  if (resumeFile.value) {
+    formData.append('resumeFile', resumeFile.value)
+  }
+
+  if (jdFile.value) {
+    formData.append('jdFile', jdFile.value)
+  }
+
+  try {
+    // ✅ 1. 创建任务
+    const res = await optimizeResume(formData)
+    const taskId = res.data.data.taskId
+
+    // ✅ 2. 轮询
+    const timer = setInterval(async () => {
+      const r = await getTask(taskId)
+      const data = r.data.data
+
+      console.log('任务状态:', data)
+
+      if (data.status === 'done') {
+        clearInterval(timer)
+        loading.value = false
+
+        router.push({
+          path: '/result',
+          state: {
+            result: data.result
+          }
+        })
       }
-    })
 
+      if (data.status === 'failed') {
+        clearInterval(timer)
+        loading.value = false
+        ElMessage.error('生成失败')
+      }
+    }, 2000)
+
+  } catch (err) {
     loading.value = false
-  }, 1200)
+    ElMessage.error('请求失败')
+  }
 }
 </script>
 
 <style scoped>
-
 /* 🌍 页面容器（全局适配核心） */
 .page-container {
   width: 100%;
